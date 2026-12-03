@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Socket.IO Chat Test</title>
+  <script src="https://cdn.socket.io/4.8.3/socket.io.min.js"></script>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 800px; margin: 50px auto; padding: 20px; }
+    .section { margin-bottom: 30px; padding: 20px; border: 1px solid #ddd; border-radius: 8px; }
+    h2 { margin-top: 0; }
+    input, button { padding: 10px; margin: 5px; }
+    button { cursor: pointer; background: #007bff; color: white; border: none; border-radius: 4px; }
+    button:hover { background: #0056b3; }
+    #log { background: #f5f5f5; padding: 10px; height: 300px; overflow-y: scroll; border: 1px solid #ddd; }
+    .log-entry { margin: 5px 0; padding: 5px; border-bottom: 1px solid #eee; }
+    .log-info { color: #007bff; }
+    .log-success { color: #28a745; }
+    .log-error { color: #dc3545; }
+    .log-message { color: #6c757d; }
+  </style>
+</head>
+<body>
+  <h1>Socket.IO Chat Test</h1>
+
+  <div class="section">
+    <h2>Step 1: Login</h2>
+    <input type="text" id="username" placeholder="Username (user1 or user2)" value="user1">
+    <input type="password" id="password" placeholder="Password" value="password123">
+    <button onclick="login()">Login</button>
+    <div id="userInfo"></div>
+  </div>
+
+  <div class="section">
+    <h2>Step 2: Connect Socket</h2>
+    <button onclick="connectSocket()">Connect Socket.IO</button>
+    <button onclick="disconnectSocket()">Disconnect</button>
+    <div id="socketStatus">Not connected</div>
+  </div>
+
+  <div class="section">
+    <h2>Step 3: Send Message</h2>
+    <input type="number" id="receiverId" placeholder="Receiver ID" value="4">
+    <input type="text" id="messageContent" placeholder="Message" value="Hello from user1!">
+    <button onclick="sendMessage()">Send Message</button>
+  </div>
+
+  <div class="section">
+    <h2>Step 4: Fetch Chat History</h2>
+    <input type="number" id="historyUserId" placeholder="User ID" value="4">
+    <button onclick="fetchHistory()">Fetch History</button>
+    <div id="historyResult"></div>
+  </div>
+
+  <div class="section">
+    <h2>Step 5: Typing Indicators</h2>
+    <input type="number" id="typingReceiverId" placeholder="Receiver ID" value="4">
+    <button onclick="startTyping()">Start Typing</button>
+    <button onclick="stopTyping()">Stop Typing</button>
+  </div>
+
+  <div class="section">
+    <h2>Step 6: Mark Messages as Read</h2>
+    <input type="number" id="readSenderId" placeholder="Sender ID" value="4">
+    <button onclick="markRead()">Mark as Read</button>
+  </div>
+
+  <div class="section">
+    <h2>Event Log</h2>
+    <div id="log"></div>
+  </div>
+
+  <script>
+    let token = null;
+    let userId = null;
+    let socket = null;
+
+    function log(message, type = 'info') {
+      const logDiv = document.getElementById('log');
+      const entry = document.createElement('div');
+      entry.className = `log-entry log-${type}`;
+      entry.textContent = `[${new Date().toLocaleTimeString()}] ${message}`;
+      logDiv.appendChild(entry);
+      logDiv.scrollTop = logDiv.scrollHeight;
+    }
+
+    async function login() {
+      const username = document.getElementById('username').value;
+      const password = document.getElementById('password').value;
+
+      try {
+        const response = await fetch('http://localhost:5000/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password })
+        });
+
+        const data = await response.json();
+        if (response.ok && data.token) {
+          token = data.token;
+          userId = data.user.id;
+          document.getElementById('userInfo').innerHTML = 
+            `<p><strong>Logged in as:</strong> ${data.user.username} (ID: ${userId})</p>`;
+          log(`Logged in as ${username} (ID: ${userId})`, 'success');
+        } else {
+          log(`Login failed: ${data.message}`, 'error');
+        }
+      } catch (error) {
+        log(`Login error: ${error.message}`, 'error');
+      }
+    }
+
+    function connectSocket() {
+      if (!token) {
+        log('Please login first', 'error');
+        return;
+      }
+
+      if (socket) {
+        log('Socket already connected', 'info');
+        return;
+      }
+
+      socket = io('http://localhost:5000', {
+        auth: { token },
+        transports: ['websocket']
+      });
+
+      socket.on('connect', () => {
+        log(`Socket connected: ${socket.id}`, 'success');
+        document.getElementById('socketStatus').textContent = `Connected (ID: ${socket.id})`;
+      });
+
+      socket.on('connect_error', (error) => {
+        log(`Connection error: ${error.message}`, 'error');
+      });
+
+      socket.on('message_received', (data) => {
+        log(`Message received from user ${data.senderId}: ${data.content}`, 'message');
+      });
+
+      socket.on('message_sent', (data) => {
+        log(`Message sent to user ${data.receiverId}: ${data.content} (status: ${data.status})`, 'success');
+      });
+
+      socket.on('chat_error', (data) => {
+        log(`Chat error: ${data.message}`, 'error');
+      });
+
+      socket.on('message_status', (data) => {
+        log(`Message status update: ${data.messageId || data.senderId + '->' + data.receiverId} = ${data.status}`, 'info');
+      });
+
+      socket.on('typing_start', (data) => {
+        log(`User ${data.userId} is typing...`, 'info');
+      });
+
+      socket.on('typing_stop', (data) => {
+        log(`User ${data.userId} stopped typing`, 'info');
+      });
+
+      socket.on('user_online', (data) => {
+        log(`User ${data.userId} came online`, 'info');
+      });
+
+      socket.on('user_offline', (data) => {
+        log(`User ${data.userId} went offline`, 'info');
+      });
+
+      socket.on('online_users', (data) => {
+        log(`Online users: ${data.userIds.join(', ')}`, 'info');
+      });
+
+      socket.on('disconnect', () => {
+        log('Socket disconnected', 'info');
+        document.getElementById('socketStatus').textContent = 'Not connected';
+      });
+    }
+
+    function disconnectSocket() {
+      if (socket) {
+        socket.disconnect();
+        socket = null;
+        log('Socket disconnected manually', 'info');
+        document.getElementById('socketStatus').textContent = 'Not connected';
+      }
+    }
+
+    function sendMessage() {
+      if (!socket || !socket.connected) {
+        log('Socket not connected', 'error');
+        return;
+      }
+
+      const receiverId = document.getElementById('receiverId').value;
+      const content = document.getElementById('messageContent').value;
+
+      socket.emit('send_message', { receiverId, content }, (response) => {
+        if (response && response.error) {
+          log(`Send error: ${response.error}`, 'error');
+        } else if (response && response.success) {
+          log(`Send acknowledged: ${response.message.content}`, 'success');
+        }
+      });
+    }
+
+    async function fetchHistory() {
+      if (!token) {
+        log('Please login first', 'error');
+        return;
+      }
+
+      const targetUserId = document.getElementById('historyUserId').value;
+
+      try {
+        const response = await fetch(`http://localhost:5000/api/messages/${targetUserId}`, {
+          headers: { 'Authorization': `Bearer ${token}` }
+        });
+
+        const data = await response.json();
+        if (response.ok) {
+          log(`Fetched ${data.messages.length} messages`, 'success');
+          document.getElementById('historyResult').innerHTML = 
+            `<p><strong>Messages:</strong> ${data.messages.length}</p>` +
+            data.messages.map(m => `<p>${m.senderId}: ${m.content}</p>`).join('');
+        } else {
+          log(`Fetch failed: ${data.message}`, 'error');
+        }
+      } catch (error) {
+        log(`Fetch error: ${error.message}`, 'error');
+      }
+    }
+
+    function startTyping() {
+      if (!socket || !socket.connected) {
+        log('Socket not connected', 'error');
+        return;
+      }
+
+      const receiverId = document.getElementById('typingReceiverId').value;
+      socket.emit('typing_start', { receiverId }, (response) => {
+        if (response && response.error) {
+          log(`Typing start error: ${response.error}`, 'error');
+        } else {
+          log('Typing started', 'success');
+        }
+      });
+    }
+
+    function stopTyping() {
+      if (!socket || !socket.connected) {
+        log('Socket not connected', 'error');
+        return;
+      }
+
+      const receiverId = document.getElementById('typingReceiverId').value;
+      socket.emit('typing_stop', { receiverId }, (response) => {
+        if (response && response.error) {
+          log(`Typing stop error: ${response.error}`, 'error');
+        } else {
+          log('Typing stopped', 'success');
+        }
+      });
+    }
+
+    function markRead() {
+      if (!socket || !socket.connected) {
+        log('Socket not connected', 'error');
+        return;
+      }
+
+      const senderId = document.getElementById('readSenderId').value;
+      socket.emit('mark_messages_read', { senderId }, (response) => {
+        if (response && response.error) {
+          log(`Mark read error: ${response.error}`, 'error');
+        } else {
+          log(`Marked ${response.count} messages as read`, 'success');
+        }
+      });
+    }
+  </script>
+</body>
+</html>

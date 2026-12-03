@@ -20,17 +20,19 @@ const { registerChatHandlers } = require('./sockets/chatSocket');
 const app = express();
 const server = http.createServer(app);
 
+const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:5173';
+
 const io = new Server(server, {
   cors: {
-    origin: '*',
+    origin: CLIENT_URL,
     methods: ['GET', 'POST'],
+    credentials: true,
   },
 });
-
 const PORT = process.env.PORT || 5000;
 
 app.use(cors({
-  origin: '*',
+  origin: CLIENT_URL,
   credentials: true
 }));
 app.use(express.json());
